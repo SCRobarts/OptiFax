@@ -10,15 +10,11 @@ clear
 % name = "Covesion_MOPO1_Coating" ;
 % name = 'Layertec_C217l046';
 % name = 'Edmund_87044' ;
-name = 'Layertec_C114I001';
-% name = 'Layertec_C114650';
+% name = 'Layertec_C114I001';
+name = 'Layertec_114278';
 
 coating_str = [name,'_T'];
-% coating_str = "Layertec_C217l046_T" ; % To be extracted
-% coating_str = "Covesion_MOPO1_Coating_T" ; % To be extracted
-% coating_str = "Laseroptik_B19696_T.csv" ; % To be extracted
-% coating_str = "Edmund_87044_p_T.csv" ; % To be extracted
-% coating_str = 'Layertec_C114I001_T.xlsx' ;
+coating_str = @(lam) 1-smoothedTopHat(lam,1.4e-6,1.78e-6,30e-9);
 
 % coating_str = 'AR';	% Idealised 100% anti-reflection across all wavelengths
 % coating_str = 0;	% Idealised 100% anti-reflection across all wavelengths
@@ -29,8 +25,8 @@ gdd_str = [name,'_GDD'] ;
 % gdd_str = 0;
 
 material = "FS";	% Placeholder, can be replaced when applied to optic
-theta = 10;			% Default angle of incidence
-% thetaOffT = 45;		% Angle of incidence used in Transmission data
+theta = 5;			% Default angle of incidence
+% thetaOffT = 45;	% Angle of incidence used in Transmission data
 thetaOffT = 0;		% Angle of incidence used in Transmission data
 thetaOffGDD = 0;	% Angle of incidence used in Dispersion data
 order = 1;	% Placeholder
@@ -60,14 +56,16 @@ lamWin = SimWindow(lam0,points,wavelims,tOff,"wavelims");
 load("C_9A.mat");
 % laser.SourceString = 'Sech';
 
-cav = Cavity(table(mirror,LPF),0);
+cav = Cavity(table(mirror),0);
+% cav = Cavity(table(mirror,LPF),0);
 % cav = Cavity(table(mirror,OC),0);
 % cav = Cavity(OC,0);
 cav.simulate(lamWin);
 % laser.Pulse.plot;
 
 % mirror.store([name,'_LPF'],1);
-mirror.store([name,'_mirror'],1);
+% mirror.store([name,'_mirror'],1);
+% mirror.store([name,'Curved_Mirror'],1);
 mirror.plot;
 % LPF.plot
 

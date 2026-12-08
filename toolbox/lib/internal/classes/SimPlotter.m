@@ -34,7 +34,9 @@ classdef SimPlotter < matlab.mixin.Copyable
 		TemporalMagPlot
 		TemporalPhiPlot
 		TemporalText
+		GDOverlayPlot
 		ScreenPositions
+		Stored
 	end
 	properties (Dependent)
 		TitleString
@@ -73,6 +75,9 @@ classdef SimPlotter < matlab.mixin.Copyable
 			if length(obj.ScreenPositions(:,1)) < obj.Screen
 				obj.Screen = length(obj.ScreenPositions(:,1));
 			end
+		end
+
+		function initialise(obj)
 			if strcmp(obj.Type,"Evolution")
 				obj.evofig;
 			elseif strcmp(obj.Type,"Spectrogram")
@@ -139,29 +144,38 @@ classdef SimPlotter < matlab.mixin.Copyable
 			set(obj.ProgressFigure,'Color',[1 1 1],'Position',figPos, 'Visible', 'off')
 			fontsize(obj.ProgressFigure,obj.FontSize,'points');
 			
-			posIn = [0 0.5 0.5 0.5];
+			vfrac = 0.6;
+			posIn = [0 1-vfrac 0.5 vfrac];
 			phIn = uipanel(obj.ProgressFigure,"Position",posIn);
 			obj.InTiles = obj.createTiles(phIn);
 			title(obj.InTiles,"Crystal In");
 			
 			obj.SpectralAxes = obj.createInOutAxes(obj.InTiles,"s");
-			[obj.SpectralMagPlot] = obj.Parent.XInPulse.spectrogram(obj.SpectralAxes,obj.SpecLimits,tlims=obj.TimeLimits);
+			[obj.SpectralMagPlot] = obj.Parent.XInPulse.spectrogram(obj.SpectralAxes(1),obj.SpecLimits,tlims=obj.TimeLimits);
 			title(obj.SpectralAxes,"Crystal In");
 
 			posOut = posIn;
 			posOut(1) = mod(posIn(1)+posIn(3),1);
 			phOut = uipanel(obj.ProgressFigure,"Position",posOut);
 			obj.OutTiles = obj.createTiles(phOut);
-			delaystr = ['Delay = ', int2str(obj.Parent.Delay.*1e15), 'fs'];
-			title(obj.OutTiles,delaystr);
-		
+			if ~isempty(obj.ExtraLimits)
+				obj.OutTiles.GridSize = [2 1];
+				obj.OutTiles.TileSpacing = "compact";
+				obj.SpectralAxes(3) = obj.createInOutAxes(obj.OutTiles,"s");
+				obj.SpectralMagPlot(3) = obj.Parent.XOutPulse.spectrogram(obj.SpectralAxes(3),obj.ExtraLimits,tlims=obj.TimeLimits);
+			end
 			obj.SpectralAxes(2) = obj.createInOutAxes(obj.OutTiles,"s");
 			obj.SpectralMagPlot(2) = obj.Parent.XOutPulse.spectrogram(obj.SpectralAxes(2),obj.SpecLimits,tlims=obj.TimeLimits);
-			title(obj.SpectralAxes(2),"Crystal Out");
+			if ~isempty(obj.ExtraLimits)
+				title(obj.SpectralAxes(3),"Crystal Out");
+				title(obj.SpectralAxes(2),"");
+			else
+				title(obj.SpectralAxes(2),"Crystal Out");
+			end
+			delaystr = ['Delay = ', int2str(obj.Parent.Delay.*1e15), 'fs'];
+			title(obj.OutTiles,delaystr);
 
-			% posEvo = posIn;
-			% posEvo(1:2) = [0 0];
-			posEvo = [0 0 1 0.5];
+			posEvo = [0 0 1 1-posIn(4)];
 			phEvo = uipanel(obj.ProgressFigure,"Position",posEvo);
 			obj.EvoTiles = obj.createTiles(phEvo);
 			title(obj.EvoTiles,"Difference (Xtal GD offset)");
@@ -173,7 +187,9 @@ classdef SimPlotter < matlab.mixin.Copyable
 			obj.TemporalEvoAxes = obj.createInOutAxes(obj.EvoTiles,"s");
 			pumpLims = obj.Parent.Source.Wavelength*1e9 + obj.Parent.Source.LineWidth.*[-2e9 2e9];
 			obj.TemporalEvoAxes.YLim = pumpLims;
-			obj.TemporalEvoPlot = obj.Parent.XDiffPulse.spectrogram(obj.TemporalEvoAxes,pumpLims,tlims=obj.TimeLimits);
+			% [obj.TemporalEvoPlot,~,~,obj.Stored] = obj.Parent.PumpPulse.spectrogram(obj.TemporalEvoAxes,pumpLims,tlims=obj.TimeLimits);
+			[~,lnm,tfs,obj.Stored] = obj.Parent.PumpPulse.spectrogram(tlims=obj.TimeLimits,plot=0);
+			obj.TemporalEvoPlot = plotspectrogram(tfs,lnm,obj.Stored,pumpLims,obj.TemporalEvoAxes);
 			title(obj.TemporalEvoAxes,"Pump");
 
 			% posDep = posEvo;
@@ -203,19 +219,20 @@ classdef SimPlotter < matlab.mixin.Copyable
 				obj.SpectralMagPlot(2).Color = 'red';
 				hold(obj.SpectralAxes,"off")
 			end
-
+			% Pump Spectrum
 			obj.SpectralEvoAxes = obj.createEvoAxes;
 			xlabel(obj.SpectralEvoAxes(1),obj.SpecLabel)
 			xlim(obj.SpectralEvoAxes(1), obj.Parent.PumpLimsnm);
 			obj.SpectralEvoPlot = obj.cplot(obj.SpectralEvoAxes, within(lnm,obj.Parent.PumpLimsnm));
 			clim(obj.SpectralEvoAxes(1),[-15 0]);
-
+			% Signal Spectrum
 			obj.SpectralEvoAxes(2) = obj.createEvoAxes([1 2]);
 			xlabel(obj.SpectralEvoAxes(2),obj.SpecLabel)
 			xlim(obj.SpectralEvoAxes(2), obj.SpecLimits);	 % Allows for panning in signal range?
 			obj.SpectralEvoPlot(2) = obj.cplot(obj.SpectralEvoAxes(2), within(lnm,obj.Parent.SignalLimsnm));
 			clim(obj.SpectralEvoAxes(2),[-20 0]);
-
+			obj.GDOverlayPlot = overlayGD(obj.Parent,obj.SpectralEvoAxes(2));
+			% Idler/SHG/Other Spectrum
 			if ~isempty(obj.ExtraLimits)
 				obj.SpectralEvoAxes(3) = obj.createEvoAxes;
 				xlabel(obj.SpectralEvoAxes(3),obj.SpecLabel)
@@ -261,6 +278,8 @@ classdef SimPlotter < matlab.mixin.Copyable
 			ax.Interactions = [];
 			ax.Toolbar.Visible = 'off';
 			hold(ax,"on");
+			grid(ax,"on");
+			set(ax,'Layer','top','GridColor','w');
 		end
 
 		%% Plotting
@@ -346,13 +365,28 @@ classdef SimPlotter < matlab.mixin.Copyable
 					obj.TemporalEvoPlot.ZData = optSim.ItEvoData;
 					obj.ioplots(1,optSim.XOutPulse);
 					obj.ioplots(2,optSim.XInPulse);
+
 				case "Spectrogram"
 					obj.InTiles.Title.String = tripstr;
 					obj.Parent.XInPulse.spectrogram(obj.SpectralAxes(1),obj.SpecLimits,tlims=obj.TimeLimits);
+					% [~,lnm,tfs,xInSpec] = obj.Parent.XInPulse.spectrogram(tlims=obj.TimeLimits,plot=0);
+					% plotspectrogram(tfs,lnm,xInSpec,obj.SpecLimits,obj.SpectralAxes(1));
 					obj.Parent.XOutPulse.spectrogram(obj.SpectralAxes(2),obj.SpecLimits,tlims=obj.TimeLimits);
-					obj.Parent.XDiffPulse.spectrogram(obj.SpectralEvoAxes,obj.SpecLimits,tlims=obj.TimeLimits);
+					if ~isempty(obj.ExtraLimits)
+						obj.Parent.XOutPulse.spectrogram(obj.SpectralAxes(3),obj.ExtraLimits,tlims=obj.TimeLimits);
+					end
+					inPulse = obj.Parent.XInPulse.writeto(0);
+					inPulse.disperse(obj.Parent.System.Xtal.Dispersion);
+					outPulse = obj.Parent.XOutPulse.writeto(0);
+					outPulse.disperse(-obj.Parent.System.Xtal.Dispersion);
+					% [~,lnm,tfs,xOutSpec] = outPulse.spectrogram(tlims=obj.TimeLimits,plot=0);
+					% plotspectrogram(tfs,lnm,xOutSpec-xInSpec,obj.SpecLimits,obj.SpectralEvoAxes);
+					% obj.Parent.XDiffPulse.spectrogram(obj.SpectralEvoAxes,obj.SpecLimits,tlims=obj.TimeLimits);
+					obj.Parent.XOutPulse.spectrogram(obj.SpectralEvoAxes,obj.SpecLimits,tlims=obj.TimeLimits,diffpulse=inPulse);
 					pumpLims = obj.Parent.Source.Wavelength*1e9 + obj.Parent.Source.LineWidth.*[-2e9 2e9];
-					obj.Parent.XDiffPulse.spectrogram(obj.TemporalEvoAxes,pumpLims,tlims=obj.TimeLimits);
+					obj.Parent.PumpPulse.spectrogram(obj.TemporalEvoAxes,pumpLims,tlims=obj.TimeLimits,diffpulse=outPulse);
+					% plotspectrogram(tfs,lnm,xOutSpec-obj.Stored,pumpLims,obj.TemporalEvoAxes);
+
 				case "Scan"
 					% esdpumpdep = optSim.OutputPulse.CombinedESD_pJ_THz;
 					% esdout = optSim.OutputPulse.CombinedESD_pJ_THz;
@@ -385,10 +419,14 @@ classdef SimPlotter < matlab.mixin.Copyable
 
 		function updateYData(obj,ydat)
 			obj.YData = ydat;
-			obj.SpectralEvoPlot.YData = obj.YData;
-			obj.TemporalEvoPlot.YData = obj.YData;
+			[obj.SpectralMagPlot.YData] = deal(obj.YData);
+			[obj.SpectralEvoPlot.YData] = deal(obj.YData);
+			obj.GDOverlayPlot.YData = obj.YData;
 			ylim(obj.SpectralEvoAxes,obj.YLimits);
-			ylim(obj.TemporalEvoAxes,obj.YLimits);
+			if ~isempty(obj.TemporalEvoAxes)
+				[obj.TemporalEvoPlot.YData] = deal(obj.YData);
+				ylim(obj.TemporalEvoAxes,obj.YLimits);
+			end
 		end
 
 		function updatetitles(obj,n,pulse)
@@ -425,7 +463,13 @@ classdef SimPlotter < matlab.mixin.Copyable
 				end
 			end
 		end
-		%% Update Property Functions
+
+		function updatefig(obj)
+			fig = obj.ProgressFigure;
+			fig.Colormap = obj.CMap;
+		end
+
+		%% Set Property Functions
 		function set.SpecLimits(obj,speclims)
 			obj.SpecLimits = speclims;
 			obj.updatelimits;
@@ -434,6 +478,11 @@ classdef SimPlotter < matlab.mixin.Copyable
 		function set.ExtraLimits(obj,speclims)
 			obj.ExtraLimits = speclims;
 			obj.updatelimits;
+		end
+
+		function set.CMap(obj,cmap)
+			obj.CMap = cmap;
+			obj.updatefig;
 		end
 
 		%% Dependent Get Functions

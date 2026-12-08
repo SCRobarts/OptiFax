@@ -173,9 +173,9 @@ classdef Laser < matlab.mixin.Copyable
 		end
 
 		function I0 = get.IntensityCheck(obj)
-			peakP = obj.PulseEnergy / obj.PulseDuration;
-			peakP = peakP * obj.Pulse.PeakPowerCoefficient;
-			I0 = peakP/obj.Pulse.Area;
+			peakP = obj.PulseEnergy ./ obj.PulseDuration;
+			peakP = peakP .* obj.Pulse.PeakPowerCoefficient;
+			I0 = peakP./obj.Pulse.Area;
 		end
 
 		function istr = get.InfoString(obj)

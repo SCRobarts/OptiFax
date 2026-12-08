@@ -4,12 +4,15 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		Name = "Pulse";
 		Source	Laser
 		Duration
+		Radius	= 35e-6;	% 1/e Intensity radius (m)
+		SubPulse = 0;		% Whether to perform certain get operations on a specific subpulse index
 		AppliedGDD = 0;
+		GDDCorrection = 1;
+		BeamScaling = 0;
 		TemporalField		% E(t) / (V/m) complex array
+		SimWin	SimWindow
 	end
 	properties (Transient)
-		SimWin	SimWindow
-		Radius	= 1;	% 1/e Intensity radius (m)
 		Medium	Optic = Optic("T","AR","air");
 		Beam	GaussianBeam
 	end
@@ -31,7 +34,9 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		EnergySpectralDensity
 		ESD_pJ_THz
 		CombinedESD_pJ_THz	% Sum over annuli
+		IntensitySpectralDensity
 		TemporalIntensity
+		TemporalIntensityTL	% Transform limited version of TemporalIntensity
 		CombinedTemporalIntensity	% Sum over annuli
 		TemporalRootPower
 		TBPTL			% TimeBandwidthProduct Transform Limited
@@ -46,6 +51,7 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		GFit			% An attempt to quantify how Gaussian a pulse is?
 		Annuli
 		NumberOfPulses
+		SubPulseNumber
 	end
 
 	methods(Access = protected)
@@ -65,10 +71,10 @@ classdef OpticalPulse < matlab.mixin.Copyable
 			if nargin > 0
 				obj.Source = lasersrc;
 				obj.SimWin = simWin;
-				obj.Name = lasersrc.Name + ' ' + obj.Name;
+				obj.Name = lasersrc.Name + " " + obj.Name;
 				obj.Beam = lasersrc.Beam.copy;
 				obj.Medium = Optic("T","AR","air");
-				obj.Medium.Name = obj.Name + ' ' + obj.Medium.Name;
+				obj.Medium.Name = obj.Name + " " + obj.Medium.Name;
 				obj.Medium.simulate(simWin);
 				% obj.Radius = laser.Waist;	% Currently removed to give control to beam
 				t = simWin.Times;
@@ -110,6 +116,10 @@ classdef OpticalPulse < matlab.mixin.Copyable
 				obj.applyGD(obj.SimWin.TimeOffset); % obj.timeShift;
 				% Apply calculated GDD to alter duration
 				if obj.DurationCheck < abs(obj.Duration)
+					testPulse = obj.writeto(0);
+					testPulse.applyGDD(obj.RequiredGDD);
+					obj.GDDCorrection = testPulse.AppliedGDD./testPulse.CalculatedGDD;
+					% obj.GDDCorrection = obj.Duration./testPulse.DurationCheck;
 					obj.applyGDD(obj.RequiredGDD);
 				end
 				if isempty(obj.Beam)
@@ -117,6 +127,9 @@ classdef OpticalPulse < matlab.mixin.Copyable
 				else
 					obj.Radius = mean(obj.Beam.Radius,2);
 				end
+			end
+			if isempty(obj.Source.Pulse)
+				obj.Source.Pulse = obj;
 			end
 		end
 
@@ -142,6 +155,14 @@ classdef OpticalPulse < matlab.mixin.Copyable
 				nP = length(obj.Radius(:,1));
 			end
 			nP = ceil(nP);
+		end
+
+		function pN = get.SubPulseNumber(obj)
+			if ~obj.SubPulse
+				pN = 1:obj.NumberOfPulses;
+			else
+				pN = obj.SubPulse;
+			end
 		end
 		
 		%% Propagation
@@ -207,18 +228,32 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 		
 		function set.Medium(obj,mat)
-			obj.Beam.transfer(mat);
 			obj.Medium = mat;
-			if isa(mat,"Waveguide")
-				if isa(mat.ModeFieldDiameter,"function_handle")
-					obj.Radius = mat.ModeFieldDiameter(obj.SimWin.Frequencies)./2;
-				elseif any(mat.ModeFieldDiameter)
-					obj.Radius = mat.ModeFieldDiameter./2;
+			if obj.BeamScaling
+				obj.Beam.transfer(mat);
+				if ~isempty(obj.Beam)
+					obj.Radius =  mean(obj.Beam.Radius);
+					fallback = 0;
+				else
+					fallback = 1;
 				end
 			else
-				obj.Radius =  mean(obj.Source.Waist);
-				% obj.Radius = obj.Beam.Radius;
+				fallback = 1;
 			end
+			
+			if fallback
+				if isa(mat,"Waveguide")
+					if isa(mat.ModeFieldDiameter,"function_handle")
+						obj.Radius = mat.ModeFieldDiameter(obj.SimWin.Frequencies)./2;
+					elseif any(mat.ModeFieldDiameter)
+						obj.Radius = mat.ModeFieldDiameter./2;
+					end
+				else
+					obj.Radius =  mean(obj.Source.Waist);
+					% obj.Radius =  mean(obj.Beam.Radius);
+				end
+			end
+			
 		end
 
 		function pDiff = diverge(obj,annDiv)
@@ -310,8 +345,15 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 
 		%% Analysis
-		function I = get.AverageIntensity(obj)
-			I = obj.Energy ./ obj.Area ./ obj.DurationCheck ./2;
+		function I_avg = get.AverageIntensity(obj)
+			% Heuristic "shape independent" pulse average intensity
+			% N.B. depends on behaviour of fwhm function in duration check
+			I_avg = obj.Energy ./ obj.Area ./ obj.DurationCheck ./2;
+
+			% Or - to get the average intensity over fwhm
+			% It_fwhm = within(obj.TemporalIntensity,obj.SimWin.TimeOffset+(obj.DurationCheck.*[-0.5,0.5]),obj.SimWin.Times);
+			% Ip_fwhm = sum(It_fwhm).*obj.SimWin.DeltaTime./obj.DurationCheck;
+
 		end
 		
 		function I_max = get.PeakIntensity(obj)
@@ -354,7 +396,7 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 
 		function sp = get.SpectralPhase(obj)
-			sp = unwrap(angle(obj.SpectralField),[],2);
+			sp = unwrap(angle(obj.SpectralField(obj.SubPulseNumber,:)),[],2);
 			sp = gather(sp);
 			% sp = sp - min(sp(obj.SimWin.Lambdanm>obj.SimWin.SpectralLimits(1)));
 		end
@@ -366,8 +408,12 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 
 		function tp = get.TemporalPhase(obj)
-			tp = unwrap(angle(obj.TemporalField),[],2);
-			tp = gather(tp);
+			if ~isempty(obj.TemporalField)
+				tp = unwrap(angle(obj.TemporalField(obj.SubPulseNumber,:)),[],2);
+				tp = gather(tp);
+			else
+				tp = [];
+			end
 		end
 		
 		function set.TemporalPhase(obj,phi)
@@ -384,23 +430,38 @@ classdef OpticalPulse < matlab.mixin.Copyable
 
 		function gdd = get.RequiredGDD(obj)
 			chrp = abs(sqrt( (obj.Duration .^ 2 ./ obj.DurationCheck .^ 2) - 1));
-			chrp = sqrt(2) * chrp; %?
+			sig_fact = obj.GFit;
+
 			%%% will need to update to work as a function of pulse profile
-			%%% Gaussian would use 2*sqrt(log(2)), 
-			gdd = abs(chrp .* ((obj.DurationTL./(2*sqrt(log(2)))).^2));
+			%%% Gaussian would use 2*sqrt(log(2))
+			% sig_fact = 2*sqrt(2*log(2));
+
 			%%% Sech uses 1 + sqrt(2) = 2.4142
-			% gdd = abs(chrp .* ((obj.DurationTL./(2*sqrt(log(2.4142)))).^2));
+			gdd = abs(chrp .* ((obj.DurationTL./(2*sqrt(log(2.4142)))).^2));
+			% sig_fact = sig_fact./(2^0.25);
+
+			% gdd = abs(chrp .* (obj.DurationTL./sig_fact).^2) * 2;
+			gdd = gdd .* obj.GDDCorrection;
+			if obj.DurationCheck > obj.Duration
+				gdd = -gdd;
+			end
 
 		end
 
 		function gdd = get.CalculatedGDD(obj)
 			chrp = sqrt( (obj.DurationCheck .^ 2 ./ obj.DurationTL .^ 2) - 1);
-			chrp = sqrt(2) * chrp; %?
+			sig_fact = obj.GFit;
+
 			%%% will need to update to work as a function of pulse profile
 			%%% Gaussian would use 2*sqrt(log(2)), 
-			gdd = abs(chrp .* ((obj.DurationTL./(2*sqrt(log(2)))).^2));
+			% sig_fact = 2*sqrt(2*log(2));
+
 			%%% Sech uses 1 + sqrt(2) = 2.4142
-			% gdd = abs(chrp .* ((obj.DurationTL./(2*sqrt(log(2.4142)))).^2));
+			gdd = abs(chrp .* ((obj.DurationTL./(2*sqrt(log(2.4142)))).^2));
+			% sig_fact = sig_fact./(2^0.25);
+
+			% gdd = abs(chrp .* (obj.DurationTL./sig_fact).^2) * 2;
+			gdd = gdd .* obj.GDDCorrection;
 		end
 
 		function EtTL = get.TemporalFieldTL(obj)
@@ -418,20 +479,27 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 		
 		function It = get.TemporalIntensity(obj)
+			% Physically correct to use simulation's group index
 			nr = obj.Medium.Bulk.RefractiveIndex(obj.SimWin.ReferenceIndex); 
-			% nr = 1;
 			Esq2I = abs(nr).*c.*eps0 / 2;
-			It = Esq2I .* (abs(obj.TemporalField)).^2;
+			It = Esq2I .* (abs(obj.TemporalField(obj.SubPulseNumber,:))).^2;
+		end
+
+		function It_TL = get.TemporalIntensityTL(obj)
+			% Physically correct to use simulation's group index
+			nr = obj.Medium.Bulk.RefractiveIndex(obj.SimWin.ReferenceIndex); 
+			Esq2I = abs(nr).*c.*eps0 / 2;
+			It_TL = Esq2I .* (abs(obj.TemporalFieldTL)).^2;
 		end
 		
 		function tRootP = get.TemporalRootPower(obj)
-			rootPmag = sqrt(obj.TemporalIntensity .* obj.Area);
+			rootPmag = sqrt(obj.TemporalIntensity .* obj.Area(obj.SubPulseNumber,:));
 			tRootP = rootPmag .* exp(1i.*obj.TemporalPhase);
 		end
 
 		function set.TemporalRootPower(obj,tRootP)
-			nr = obj.Medium.Bulk.RefractiveIndex(obj.SimWin.ReferenceIndex);
-			% nr = 1;
+			% Physically correct to use simulation's group index
+			nr = obj.Medium.Bulk.RefractiveIndex(obj.SimWin.ReferenceIndex); 
 			Esq2I = abs(nr).*c.*eps0 / 2;
 			EtMag = abs(tRootP) ./ sqrt(Esq2I .* obj.Area);
 			EtPhi = unwrap(angle((tRootP)));
@@ -444,15 +512,25 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 
 		function ESD = get.EnergySpectralDensity(obj)
-			EkSq = (abs(obj.SpectralField)).^2;
-			A = obj.Area;
+			EkSq = (abs(obj.SpectralField(obj.SubPulseNumber,:))).^2;
+			A = obj.Area(obj.SubPulseNumber,:);
 			frep = obj.Source.RepetitionRate;
 			dt = obj.SimWin.DeltaTime;
 			np = obj.SimWin.NumberOfPoints;
 			df = obj.SimWin.DeltaNu;
+			% % Physically correct to use simulation's group index
+			% nr = obj.Medium.Bulk.RefractiveIndex(obj.SimWin.ReferenceIndex); 
 			nr = obj.Medium.Bulk.RefractiveIndex;
-			[~,~,Ik] = I2pow(EkSq,nr,A,frep,dt,np);
+			[~,U,Ik] = I2pow(EkSq,nr,A,frep,dt,np);
 			ESD = Ik ./ df;
+		end
+
+		function ISD = get.IntensitySpectralDensity(obj)
+			A = obj.Area;
+			EFSD = obj.EnergySpectralDensity ./ A;	% Correctly gives average Energy flux spectral density [J/m^2/Hz]
+			% frep = obj.Source.RepetitionRate;
+			% ISD_beam = EFSD .* frep;				% Average ISD of the pulse train
+			ISD = EFSD.* obj.PeakPowerCoefficient ./ obj.DurationCheck;		% Average ISD of pulse
 		end
 
 		function P = get.Power(obj)
@@ -460,7 +538,8 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 
 		function PPC = get.PeakPowerCoefficient(obj)
-		PPC = obj.PeakIntensity./((sum(obj.TemporalIntensity,2).*obj.SimWin.DeltaTime./obj.DurationCheck));
+			% FWHM / t_eff (square wave equivalent duration)
+			PPC = obj.PeakIntensity./((sum(obj.TemporalIntensity,2).*obj.SimWin.DeltaTime./obj.DurationCheck));
 		end
 
 		function PP = get.PeakPower(obj)
@@ -480,7 +559,7 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 
 		function dtTL = get.DurationTL(obj)
-			dtTL = findfwhm(obj.SimWin.Times,abs(obj.TemporalFieldTL).^2);
+			dtTL = findfwhm(obj.SimWin.Times,obj.TemporalIntensityTL);
 		end
 
 		function dt = get.DurationCheck(obj)
@@ -529,34 +608,28 @@ classdef OpticalPulse < matlab.mixin.Copyable
 		end
 
 		function gf = get.GFit(obj)
-			sigmaIntensity = std(obj.SimWin.Times,obj.TemporalIntensity);
+			sigmaITL = std(obj.SimWin.Times,obj.TemporalIntensityTL);
+			% gf = obj.DurationTL./sigmaITL./(2*sqrt(2*log(2))); % i.e. gf/2.3548 s.t. gf for Gaussian = 1
+			gf = obj.DurationTL./sigmaITL;
 
-			% sigmaField = std(obj.SimWin.Times,obj.TemporalIntensity.^0.5);
-			% fwhmField = findfwhm(obj.SimWin.Times,obj.TemporalIntensity.^0.5);
-			% fwhmIntensity = obj.DurationCheck;
-			% ratioField =  fwhmField ./ sigmaField ;
-			% ratioIntensity = fwhmIntensity ./ sigmaIntensity;
-			% gf = ratioField ./ ratioIntensity;
-			gf = obj.DurationCheck ./ sigmaIntensity ./ (2*sqrt(2*log(2)));
+			% sigmaIntensity = std(obj.SimWin.Times,obj.TemporalIntensity);
+			% gf = obj.DurationCheck ./ sigmaIntensity ./ (2*sqrt(2*log(2)));
 		end
 
 		%% Combining Pulses
 		function add(obj,pulse)
-			% EkMag = abs(obj.SpectralField) + abs(pulse.SpectralField);
-			% EkPhase = unwrap(angle(obj.SpectralField));
-			% Ek = EkMag .* exp(1i * EkPhase);
-			% obj.k2t(Ek)
-
-			% obj.TemporalField = obj.TemporalField + pulse.TemporalField;
-
 			obj.TemporalRootPower = obj.TemporalRootPower + pulse.TemporalRootPower;
 		end
 
 		function minus(obj,pulse)
-			EkMag = abs(obj.SpectralField) - abs(pulse.SpectralField);
-			EkPhase = unwrap(angle(obj.SpectralField));
-			Ek = EkMag .* exp(1i * EkPhase);
-			obj.k2t(Ek)
+			% EkMag = abs(obj.SpectralField) - abs(pulse.SpectralField);
+			% EkPhase = unwrap(angle(obj.SpectralField));
+			% Ek = EkMag .* exp(1i * EkPhase);
+			% obj.k2t(Ek)
+
+			obj.TemporalRootPower = obj.TemporalRootPower - pulse.TemporalRootPower;
+
+			% obj.TemporalField = obj.TemporalField - pulse.TemporalField;
 		end
 
 		function copyfrom(obj,pulse)
@@ -567,9 +640,17 @@ classdef OpticalPulse < matlab.mixin.Copyable
 			obj.TemporalField = pulse.TemporalField;
 		end
 
-		function pulse = writeto(obj)
+		function pulse = writeto(obj,gath)
+			arguments
+				obj
+				gath = 1;
+			end
 			pulse = copy(obj);
-			pulse.gather;
+			if gath
+				pulse.gather;
+			else
+
+			end
 		end
 
 		function gather(obj)
@@ -586,7 +667,7 @@ classdef OpticalPulse < matlab.mixin.Copyable
 			y = y(:,ids);
 
 			esd = gather(y);
-			esd = permute(reshape(esd',length(y(1,:)),obj.Annuli,obj.NumberOfPulses),[2 1 3]);
+			esd = permute(reshape(esd',length(y(1,:)),obj.Annuli,length(obj.SubPulseNumber)),[2 1 3]);
 		end
 
 		function cesd = get.CombinedESD_pJ_THz(obj)
@@ -598,8 +679,10 @@ classdef OpticalPulse < matlab.mixin.Copyable
 
 		function cIt = get.CombinedTemporalIntensity(obj)
 			cIt = gather(obj.TemporalIntensity);
-			cIt = permute(reshape(cIt',[],obj.Annuli,obj.NumberOfPulses),[3 1 2]);
-			cIt = sum(cIt,3); 
+			if obj.Annuli > 1
+				cIt = permute(reshape(cIt',[],obj.Annuli,length(obj.SubPulseNumber)),[3 1 2]);
+				cIt = sum(cIt,3); 
+			end
 		end
 
 		function clam_max = get.CombinedPeakWavelength(obj)
@@ -609,8 +692,12 @@ classdef OpticalPulse < matlab.mixin.Copyable
 
 		function cP = get.CombinedPower(obj)
 			P = gather(obj.Power);
-			P = reshape(P,obj.Annuli,obj.NumberOfPulses);
-			cP = sum(P,1)';
+			if obj.Annuli > 1
+				P = reshape(P,obj.Annuli,length(obj.SubPulseNumber));
+				cP = sum(P,1)';
+			else
+				cP = P;
+			end
 		end
 
 		function [lmagPH,lphiPH,lTextH] = lplot(obj,lims,pulseN)
@@ -619,7 +706,9 @@ classdef OpticalPulse < matlab.mixin.Copyable
 				lims = [500 1600]
 				pulseN = 1;
 			end
-	
+			obj.SubPulse = pulseN;
+			pulseN = 1;
+
 			yyaxis left
 			% lmagPH = plot(obj.SimWin.LambdanmPlot,obj.ESD_pJ_THz(pulseN,:));
 			% lmagPH = plot(obj.SimWin.LambdanmPlot,obj.ESD_pJ_THz(:,:,pulseN));
@@ -631,7 +720,7 @@ classdef OpticalPulse < matlab.mixin.Copyable
 
 			yyaxis right
 			hold on
-			lphiPH = plot(obj.SimWin.Lambdanm,obj.SpectralPhase(pulseN,:) - min(obj.SpectralPhase(pulseN,obj.SimWin.Lambdanm > lims(1))));
+			lphiPH = plot(obj.SimWin.Lambdanm,obj.SpectralPhase(pulseN,:) - min(obj.SpectralPhase(pulseN,and(obj.SimWin.Lambdanm > lims(1),obj.SimWin.Lambdanm < lims(2)))));
 			xlim(lims)
 			ylabel('Relative Phase / rad')
 			title(obj.Name + ' Spectral in ' + obj.Medium.Bulk.Material,"Interpreter","none")
@@ -640,31 +729,50 @@ classdef OpticalPulse < matlab.mixin.Copyable
 			hold off
 
 			yyaxis left
+			xlim(lims)
+			ylim('auto')
+			
+			obj.SubPulse = 0;
 		end
 
 		function [tmagPH,tphiPH,tTextH] = tplot(obj,pulseN,lims)
 			arguments
 				obj
 				pulseN = 1;
-				lims = 4e15*[-obj.DurationCheck(pulseN) obj.DurationCheck(pulseN)];
+				lims = [];
 			end
-			% [~,indexMax] = max(obj.TemporalIntensity(pulseN,:));
+			obj.SubPulse = pulseN;
+			pulseN = 1;
+			tFWHM = obj.DurationCheck(pulseN);
 			[~,indexMax] = max(obj.CombinedTemporalIntensity(pulseN,:));
 			tmax = obj.SimWin.Timesfs(indexMax);
 			yyaxis left
-			% tmagPH = plot(obj.SimWin.Timesfs,obj.TemporalIntensity(pulseN,:));
 			tmagPH = plot(obj.SimWin.Timesfs,obj.CombinedTemporalIntensity(pulseN,:));
 			hold on
-			% plot(obj.SimWin.Times(indexHMax),IHMax,'-+');
-			% text(obj.SimWin.Timesfs(indexHMax(end)),IMax/2,['  FWHM = ', num2str(obj.DurationCheck*1e15,3), ' fs'])
-			% text(tmax,IMax*1.05,['IMax = ', num2str(IMax/1e9/1e4,3), ' GWcm^{-2}'],'HorizontalAlignment','center')
-			% istr = {['IMax = ', num2str(IMax/1e9/1e4,3), ' GWcm^{-2}'],...
-			% istr = {['Energy = ', num2str(obj.Energy(pulseN)*1e9,3), ' nJ'],...
-			istr = {['Power = ', num2str(obj.CombinedPower(pulseN),3), ' W'],...
-					['FWHM = ', num2str(obj.DurationCheck(pulseN)*1e15,3), ' fs']};
+
+			if obj.CombinedPower(pulseN) > 1
+				pstr = num2str(obj.CombinedPower(pulseN),'%.3g\x2009W');
+			else
+				pstr = num2str(obj.CombinedPower(pulseN).*1e3,'%.3g\x2009mW');
+			end
+			thin = char(8201);   % U+2009 thin space
+			if tFWHM < 1e-12
+    			fmt = ['%.3g' thin 'fs'];
+    			tstr = num2str(tFWHM*1e15, fmt);
+			else
+    			fmt = ['%.3g' thin 'ps'];
+    			tstr = num2str(tFWHM*1e12, fmt);
+			end
+
+			istr = {['Power = ',pstr],...
+					['FWHM = ',tstr]};
 			tTextH = text(0.69,0.85,istr,'Units','Normalized','FontSize',8,...
 				'EdgeColor',"k",'Color',"k","BackgroundColor","w","Margin",1,"Clipping","on");
 
+			if isempty(lims)
+				lims = 4e15*[-tFWHM tFWHM];
+			end
+			
 			if lims(1) > tmax || lims(2) < tmax
 				lims = lims + tmax;
 			end
@@ -676,12 +784,13 @@ classdef OpticalPulse < matlab.mixin.Copyable
 
 			yyaxis right
 			hold on
-			tphiPH = plot(obj.SimWin.Timesfs,obj.TemporalPhase(pulseN,:) - min(obj.TemporalPhase(pulseN,obj.SimWin.Timesfs > lims(1))));
+			tphiPH = plot(obj.SimWin.Timesfs,obj.TemporalPhase(pulseN,:) - min(obj.TemporalPhase(pulseN,and(obj.SimWin.Timesfs > lims(1),obj.SimWin.Timesfs < lims(2)))));
 			ylabel('Relative Phase / rad')
 			title(obj.Name + ' Temporal in ' + obj.Medium.Bulk.Material,"Interpreter","none")
 			hold off
 
 			yyaxis left
+			obj.SubPulse = 0;
 		end
 
 		function tlh = plot(obj,lamLims,pulseN,tlh)
@@ -716,10 +825,20 @@ classdef OpticalPulse < matlab.mixin.Copyable
 				default_wavlims = [300 6000];
 				default_pulseN = 1;
 				default_tlims = [min(obj.SimWin.Timesfs) max(obj.SimWin.Timesfs)];
+				default_twin = 3000;
+				default_plot = 1;
+				default_reassign = 1;
+				default_diffpulse = [];
+				default_diffpulseN = 1;
 	
 				addOptional(p,'wavlims',default_wavlims);
 				addOptional(p,'pulseN',default_pulseN);
 				addOptional(p,'tlims',default_tlims);
+				addOptional(p,'twin',default_twin);
+				addOptional(p,'plotting',default_plot);
+				addOptional(p,'reassign',default_reassign);
+				addOptional(p,'diffpulse',default_diffpulse);
+				addOptional(p,'diffpulseN',default_diffpulseN);
 			end
 
 			% Parse possible Axes input
@@ -730,48 +849,54 @@ classdef OpticalPulse < matlab.mixin.Copyable
 			wavlims = p.Results.wavlims;
 			pulseN = p.Results.pulseN;
 			tlims = p.Results.tlims;
+			Tw_fs = p.Results.twin;
+			plotting = p.Results.plotting;
+			reassign = p.Results.reassign;
+			diffpulse = p.Results.diffpulse;
+			diffpulseN = p.Results.diffpulseN;
+
 			if isempty(tlims)
 				tlims = default_tlims;
 			end
 
-		% end
-		% 
-		% function [lnm,tfs,pSplot] = spectrogram_wrapped(obj,wavlims,pulseN,tlims)
-		% 	arguments
-		% 		obj
-		% 		wavlims = [300 6000];
-		% 		pulseN = 1;
-		% 		tlims = [min(obj.SimWin.Timesfs) max(obj.SimWin.Timesfs)];
-		% 	end
 		
-			x = obj.TemporalField(pulseN,:); % Input signal for spectrogram
-			% win_size = 2 * 2^7;			    % Segment size for each STFT
-			win_size = 16 * 2^7;			    % Segment size for each STFT
-			num_olap = (15/16)*win_size;		% Points of overlap between segments
-			% num_olap = 1.5*win_size/2;		% Points of overlap between segments
-			% num_olap = 1*win_size/2;			% Points of overlap between segments
-			nfft = 2^16;				% Number of DFT points
-			% nfft = 2^14;				% Number of DFT points
-			fs = 1/obj.SimWin.DeltaTime;% Sampling rate
+			Th_fs   = Tw_fs / 64;
+			% Th_fs   = Tw_fs / 32;
+			% Th_fs   = Tw_fs / 16;
+			win_size = round(Tw_fs / (obj.SimWin.DeltaTime.*1e15));		% Segment size for each STFT
+			hop_size = round(Th_fs / (obj.SimWin.DeltaTime.*1e15));		% Points to jump between segments
+			num_olap = win_size - hop_size;						% Points of overlap between segments
+			% nfft = 2^17;					% Number of DFT points
+			nfft = 2^16;
+			fs = 1/obj.SimWin.DeltaTime;	% Sampling rate
 
 			f0 = obj.SimWin.Frequencies(obj.SimWin.ReferenceIndex);
 			tshift = -((obj.SimWin.TemporalRange/2) + obj.SimWin.TimeOffset);
 
-			% % spectrogram(x,win_size,num_olap,nfft,fs,"reassigned",'centered','yaxis','MinThreshold',-25);
-			% spax = gca;
-			% % Center to sim time window
-			% spax.Children.XData = spax.Children.XData + tshift.* 1e12;
-			% % Center to sim reference frequency
-			% spax.Children.YData = spax.Children.YData + f0.*1e-12;
-			% pulseN = 1;
-			% tlims = 10e12*[-obj.DurationCheck(pulseN) obj.DurationCheck(pulseN)];
-			% xlim(spax,tlims);
-			% ylim(spax,[0 800]);
+			% p_threshold = -70;	% ISD threshold in dB
+			% p_threshold = -60;	% ISD threshold in dB
+			p_threshold = -50;		% ISD threshold in dB
 
-			p_threshold = -30;	% Power threshold in dB
-			[~,freqs,times,powerSpec] = spectrogram(x,win_size,num_olap,nfft,fs,"reassigned",'centered','yaxis','MinThreshold',p_threshold);
-			powerSpec = 10*log10(powerSpec+eps);	% Convert to spectral density in dB/Hz;
-			powerSpec(powerSpec<p_threshold) = p_threshold;	% Remove -Infs 
+			obj.SubPulse = pulseN;
+			x = obj.TemporalRootPower ./ sqrt(obj.Area(pulseN));	% Input signal for spectrogram
+			obj.SubPulse = 0;
+
+			%%% Pre t-windowing experiment %%%
+			t_off_fs = obj.SimWin.TimeOffset.*1e15;
+			tshift = (-range(tlims)/2 + t_off_fs).*1e-15;
+			x = within(x,tlims+t_off_fs,obj.SimWin.Timesfs);
+			if ~isempty(diffpulse)
+				% diffx = diffpulse.TemporalRootPower(diffpulseN,:) ./ sqrt(diffpulse.Area(diffpulseN));
+				diffpulse.SubPulse = diffpulseN;
+				diffx = diffpulse.TemporalRootPower ./ sqrt(diffpulse.Area(diffpulseN));
+				diffpulse.SubPulse = 0;
+				diffx = within(diffx,tlims+t_off_fs,obj.SimWin.Timesfs);
+			else
+				diffx = [];
+			end
+
+			[freqs,times,pSpec] = pulsespec(x,win_size,num_olap,nfft,fs,reassign,p_threshold,diffx);
+
 
 			freqs = freqs + f0;
 			lambdas = (c./freqs).*1e9;
@@ -780,33 +905,39 @@ classdef OpticalPulse < matlab.mixin.Copyable
 			times = (times + tshift)*1e15;
 			tID = and(times>tlims(1),times<tlims(2));
 			tfs = times(tID);
-			pSpec = powerSpec(lID,tID);
+			pSpec = pSpec(lID,tID);
 			pSpec = gather(pSpec);
 			% pSpec = smoothdata(pSpec,"movmedian",7);
 			pMax = round(max(pSpec,[],'all')+1);
-			pMin = max(pMax-40,-30);
-
+			% pMin = max(pMax-35,p_threshold);
+			pMin = p_threshold;
 
 			% figure
-			if isempty(cax)
-				cax = axes;
-			end
-			if isempty(cax.Children)
-				% pcolor(cax,tfs,lnm,pSpec);
-				pcolour(tfs,lnm,pSpec,cax);
-				colormap hot
-				shading interp
-				colorbar
-				clim([pMin pMax])
-				xlabel("Time / fs")
-				ylabel("Wavelength / nm")
-				title("Reassigned-Frequency Pulse Spectrogram")
+			if plotting
+				if isempty(cax)
+					cax = axes;
+				end
+				if isempty(cax.Children)
+					pcolour(tfs,lnm,pSpec,cax);
+					colormap hot
+					shading interp
+					colorbar
+					clim([pMin pMax])
+					xlabel("Time / fs")
+					ylabel("Wavelength / nm")
+					if reassign
+						title("Reassigned-Frequency Pulse Spectrogram")
+					else
+						title("Pulse Spectrogram")
+					end
+				else
+					cax.Children.CData = pSpec;
+					cax.CLim = [pMin pMax];
+				end
+				specSurf = cax.Children;
 			else
-				% pcolor(cax,tfs,lnm,pSplot);
-				cax.Children.CData = pSpec;
-				cax.CLim = [pMin pMax];
+				specSurf = [];
 			end
-			specSurf = cax.Children;
 			
 		end
 	end

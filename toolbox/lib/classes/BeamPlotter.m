@@ -61,11 +61,13 @@ classdef BeamPlotter < matlab.mixin.Copyable
 			s0 = spaces;
 			options = optimset('TolX',1e-3,'PlotFcns','optimplotfval');
 			spaces = fminsearch(@mmtune,spaces,options);
+			spaces = abs(round(spaces,3));
 			changes = spaces-s0;
 
 			function olap = mmtune(spaces)
+				spaces = abs(round(spaces,3));
 				for sn = 1:nSpaces
-					spaceOptics.(sn).Length = round(spaces(sn),3);
+					spaceOptics.(sn).Length = spaces(sn);
 				end
 				olap = obj.modemismatch;
 			end
@@ -101,11 +103,19 @@ classdef BeamPlotter < matlab.mixin.Copyable
 			end
 			ref_win = SimWindow(obj.CavBeam.Wavelength,1);
 			obj.System.simulate(ref_win);
+
+			% obj.Signal = obj.transferBeam(obj.CavBeam,obj.System.PreCavityOptics.(width(obj.System.PreCavityOptics)),obj.Signal,1);
+			% obj.Signal = obj.transferBeam(obj.CavBeam,obj.System.PreCavityOptics.(width(obj.System.PreCavityOptics)),obj.Signal);
+
 			for trips = 1:nTrips
 				for optn = 1:nOptics
 					obj.Signal = obj.transferBeam(obj.CavBeam,obj.System.Optics.(optn),obj.Signal);
 				end
 			end
+			xtalZ = obj.System.CrystalZ;
+			xtalL = obj.System.Xtal.Length;
+			[obj.Pump.XtalRadius,obj.Pump.XZ] = within(obj.Pump.Radius',[xtalZ,xtalZ+xtalL],obj.Pump.Z);
+			[obj.Signal.XtalRadius,obj.Signal.XZ] = within(obj.Signal.Radius',[xtalZ,xtalZ+xtalL],obj.Signal.Z);
 		end
 
 		function sourcePropagate(obj)
@@ -116,7 +126,14 @@ classdef BeamPlotter < matlab.mixin.Copyable
 			end
 		end
 
-		function bdims = transferBeam(obj,beam,optic,bdims)
+		function bdims = transferBeam(obj,beam,optic,bdims,back_prop)
+			arguments
+				obj
+				beam
+				optic
+				bdims
+				back_prop = 0;
+			end
 			zs = bdims.Z;
 			ws = bdims.Radius;
 			Rs = bdims.Curvature;
@@ -130,7 +147,11 @@ classdef BeamPlotter < matlab.mixin.Copyable
 			z = linspace(0,L,num_steps);
 
 			beam.transfer(optic);
-			[ws_mat,Rs_mat] = beam.getdims(z,1);
+			if back_prop
+				[ws_mat,Rs_mat] = beam.getdims(-z,1);
+			else
+				[ws_mat,Rs_mat] = beam.getdims(z,1);
+			end
 			beam.transfer(air(0));
 
 			bdims.Curvature = [Rs;Rs_mat];
@@ -162,6 +183,9 @@ classdef BeamPlotter < matlab.mixin.Copyable
 			zcav = repmat(zcav,obj.NTrips,1);
 			zoff = (0:obj.NTrips-1).*cav.CavityLength;
 			zcav = zcav' + zoff;
+			if mod(size(zcav,1),2)
+				zcav = [zcav; zcav(end,:)];
+			end
 			zcav = zcav(:);
 
 			fcav = figure;
@@ -173,6 +197,9 @@ classdef BeamPlotter < matlab.mixin.Copyable
 			xr_opt = xregion(zcav(ID1:2:end-1),zcav(ID1+1:2:end),EdgeColor='k',EdgeAlpha=0.5);
 			xlim([0 obj.NTrips*cav.InterfaceZs(end)])
 			hold off
+
+			xlabel('Propagation Distance / (m)')
+			ylabel('S Radius/(mm) T')
 
 		end
 

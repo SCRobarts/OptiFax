@@ -128,10 +128,17 @@ classdef OpticalSim < matlab.mixin.Copyable
 				obj.Pulse.TemporalField = obj.Pulse.TemporalField * 0;
 			end
 			obj.Pulse.Name = "Intracavity Pulse";
-			obj.Pulse.Beam.Wavelength = obj.SimWin.ReferenceWave;
-
-			% obj.Pulse.Beam.setfocus(obj.System.Xtal); % Testing
-			
+			% if isempty(obj.System.EigenBeam)
+			% 	% obj.System.createBeam(obj.SimWin.ReferenceWave);
+			% 	obj.Pulse.Beam = obj.PumpPulse.Beam.copy;
+			% 	obj.Pulse.Beam.Wavelength = obj.SimWin.ReferenceWave;
+			% 	obj.Pulse.Beam.setfocus(obj.System.Xtal); % Testing
+			% else
+			% 	obj.Pulse.Beam = obj.System.EigenBeam.copy;
+			% end
+			% if obj.BeamScaling
+				obj.Pulse.Beam = obj.System.EigenBeam.copy;
+			% end
 			obj.convertArrays;	% Convert arrays to correct precision and type
 			
 			obj.PumpPulse.applyGDD(obj.System.PumpChirp);
@@ -164,9 +171,11 @@ classdef OpticalSim < matlab.mixin.Copyable
 			if obj.RoundTrips > 1 
 				if obj.NumOfParRuns < 2
 					obj.FinalPlotter = SimPlotter(obj,obj.TripNumber + (1:obj.RoundTrips),"Round Trip Number",obj.SpectralPlotLimits);
+					obj.FinalPlotter.initialise;
 				elseif length(obj.Delay(:)) > 1
 					% obj.FinalPlotter = SimPlotter(obj,obj.Delay(1,:).*1e12,"Delay / (ps)",obj.SpectralPlotLimits,"Scan");
 					obj.FinalPlotter = SimPlotter(obj,obj.Delay(1,:).*c.*1e6,"Length Tuning / (\mum)",obj.SpectralPlotLimits,"Scan");
+					obj.FinalPlotter.initialise;
 					colormap(obj.FinalPlotter.ProgressFigure,"hot");
 				end
 			end
@@ -174,6 +183,7 @@ classdef OpticalSim < matlab.mixin.Copyable
 				ydat = linspace(0,obj.System.Xtal.Length*1e3,obj.ProgressPlots);
 				ylab = "Distance (mm)";
 				obj.ProgressPlotter = SimPlotter(obj,ydat,ylab,obj.SpectralPlotLimits);
+				obj.ProgressPlotter.initialise;
 			end
 			obj.StepSizeModifiers = obj.convArr(zeros(obj.RoundTrips,obj.System.Xtal.NSteps));
 			obj.StoredPulses = obj.Pulse.writeto;
@@ -205,6 +215,7 @@ classdef OpticalSim < matlab.mixin.Copyable
 			if obj.SpectrogramPlotting
 				ydat = obj.SpectrogramPlotting(1,:);
 				obj.SpectrogramPlotter = SimPlotter(obj,ydat,[],obj.SpectrogramPlotting,"Spectrogram");
+				obj.SpectrogramPlotter.initialise;
 			end
 		end
 
@@ -293,12 +304,16 @@ classdef OpticalSim < matlab.mixin.Copyable
 				obj.averageSimPulses;
 
 				if obj.DetectorPosition < width(obj.System.Optics)
+					obj.Pulse.Beam.propagate(obj.System.Optics(:,obj.DetectorPosition:end));
 					obj.Pulse.propagate(obj.System.Optics(:,obj.DetectorPosition+1:end));
-					obj.Pulse.Beam.propagate(obj.System.Optics(:,obj.DetectorPosition+1:end));
 				end
 				obj.Pulse.applyGD(obj.Delay(:));
-				obj.Pulse.Beam.propagate(obj.Delay(:).*c);	% Testing applying geometric length change for delay
-				% obj.Pulse.applyGD(random('Normal',obj.Delay(:),2*obj.SimWin.DeltaTime));
+				% obj.Pulse.Beam.propagate(obj.Delay(:).*c);	% Testing applying geometric length change for delay
+				% obj.Pulse.applyGD(random('Normal',obj.Delay(:),20*obj.SimWin.DeltaTime));
+				jitter = random('Normal',0,0.01e-3);
+				obj.Pulse.Beam.propagate(jitter);
+				obj.Pulse.applyGD(jitter./c);
+				
 
 				obj.annularDivergence;
 			end
@@ -321,9 +336,12 @@ classdef OpticalSim < matlab.mixin.Copyable
 			xP = xtal.Polarisation;
 			% wszx = obj.Pulse.Beam.getdims(xtal.Z');
 			wszx = obj.Pulse.Beam.getdims(xtal.Z);
+			wpzx = obj.PumpPulse.Beam.getdims(xtal.Z);
 			% spolscale = (obj.Pulse.Beam.Radius./wszx).^2;
-			spolscale = (obj.Pulse.Beam.Radius./wszx);
-			G33_scaled = obj.convArr(spolscale' .* xP .* w0 ./ n0 ./ 4 ./ c);
+			spolscale = mean((obj.Pulse.Beam.Radius./wszx),2);
+			ppolscale = mean((obj.Pulse.Beam.Radius./wpzx),2);
+			polscale = spolscale .* ppolscale;
+			G33_scaled = obj.convArr(polscale .* xP .* w0 ./ n0 ./ 4 ./ c);
 		end
 
 		function averageSimPulses(obj)
@@ -397,7 +415,9 @@ classdef OpticalSim < matlab.mixin.Copyable
 			obj.TripNumber = obj.TripNumber + 1;
 			obj.pump;
 			obj.XInPulse.copyfrom(obj.Pulse);
-			obj.XInBeamQ(obj.SimTripNumber) =  obj.Pulse.Beam.ComplexParameter(1);
+			if ~isempty(obj.Pulse.Beam)
+				obj.XInBeamQ(obj.SimTripNumber) =  obj.Pulse.Beam.ComplexParameter(1);
+			end
 		end
 
 		function convertArrays(obj)
@@ -460,14 +480,17 @@ classdef OpticalSim < matlab.mixin.Copyable
 		function xDiff = get.XDiffPulse(obj)
 			% xDiff = obj.XOutPulse.writeto;
 			% xDiff.Name = "Xtal Difference Pulse";
-			% xDiff.applyGD(-obj.System.Xtal.RelativeGD);
+			% % xDiff.applyGD(-obj.System.Xtal.RelativeGD);
+			% xDiff.disperse(-obj.System.Xtal.Dispersion);
 			% xDiff.minus(obj.XInPulse);
+			% xDiff.disperse(obj.System.Xtal.Dispersion./2)
+
 			%% Testing switching to end of crystal time frame
 			xDiff = obj.XInPulse.writeto;
 			xDiff.Name = "Xtal Difference Pulse";
 			xDiff.disperse(obj.System.Xtal.Dispersion);
 			xDiff.minus(obj.XOutPulse);
-			xDiff.disperse(-obj.System.Xtal.Dispersion./2)
+			% xDiff.disperse(-obj.System.Xtal.Dispersion./2)
 		end
 
 		function istr = get.InfoString(obj)
