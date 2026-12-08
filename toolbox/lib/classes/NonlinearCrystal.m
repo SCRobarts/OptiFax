@@ -151,8 +151,8 @@ classdef NonlinearCrystal < Waveguide
 		function beamScale(obj,beamin)
 			beamOpt = beamin.Medium;
 			beamin.transfer(obj);
-			[wpzx,~] = beamin.getdims(obj.Z');
-			polScale = beamin.Radius./wpzx;
+			[wpzx,~] = beamin.getdims(obj.Z);
+			polScale = mean(beamin.Radius./wpzx,2);
 			% obj.Polarisation = obj.Polarisation .* polScale.^2;
 			obj.Polarisation = obj.Polarisation .* polScale;
 			beamin.transfer(beamOpt);

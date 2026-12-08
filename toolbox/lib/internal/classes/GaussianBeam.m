@@ -6,7 +6,7 @@ classdef GaussianBeam < matlab.mixin.Copyable
 		Radius			= 50e-6;	% Beam radius (m)
 		Curvature		= 1e6;		% Radius of curvature (m)
 		Medium	Optic	= air(0);	% Current propagation material
-		Quality			= 1.1;		% Beam M^2 quality factor
+		Quality			= 1.0;		% Beam M^2 quality factor
 	end
 	properties (Dependent)
 		ComplexParameter;	% Complex beam parameter, q
@@ -33,7 +33,7 @@ classdef GaussianBeam < matlab.mixin.Copyable
 				lam = 1.04e-6;
 				wz = 50e-6;
 				R  = 1e8;	
-				M2  = 1.1;
+				M2  = 1.0;
 			end
 		obj.Wavelength = lam;
 		obj.Radius = wz;
@@ -44,6 +44,7 @@ classdef GaussianBeam < matlab.mixin.Copyable
 	
 		%% Propagation
 		function propagate(obj,optvar)
+		if ~isempty(obj)
 			if isnumeric(optvar)
 				L = optvar;
 				% L = shiftdim(L,-1);
@@ -63,23 +64,26 @@ classdef GaussianBeam < matlab.mixin.Copyable
 				obj.ComplexParameter = obj.matrixtransfer(M);
 			end	
 		end
+		end
 		
 		function transfer(obj,opt)
-			if obj.Medium ~= opt
-				lam = obj.Wavelength;
-				M_out = obj.Medium.S2.TransferMatrix(lam);
-				if strcmp(opt.Regime,"T")
-					M_in = opt.S1.TransferMatrix(lam);
-					% M_trans = M_in*M_out;
-					M_trans = pagemtimes(M_in,M_out);
-					q2 = obj.matrixtransfer(M_trans);
-					obj.Medium = opt;
-				else
-					M_in = opt.TransferMatrix(lam);
-					M_trans = pagemtimes(M_in,M_out);
-					q2 = obj.matrixtransfer(M_trans);
+			if ~isempty(obj)
+				if obj.Medium ~= opt
+					lam = obj.Wavelength;
+					M_out = obj.Medium.S2.TransferMatrix(lam);
+					if strcmp(opt.Regime,"T")
+						M_in = opt.S1.TransferMatrix(lam);
+						% M_trans = M_in*M_out;
+						M_trans = pagemtimes(M_in,M_out);
+						q2 = obj.matrixtransfer(M_trans);
+						obj.Medium = opt;
+					else
+						M_in = opt.TransferMatrix(lam);
+						M_trans = pagemtimes(M_in,M_out);
+						q2 = obj.matrixtransfer(M_trans);
+					end
+					obj.ComplexParameter = q2;
 				end
-				obj.ComplexParameter = q2;
 			end
 		end
 

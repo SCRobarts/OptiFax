@@ -1,4 +1,4 @@
-function [avpow,pulseQe,I] = I2pow(Esq,nr,A,frep,dt,np,x,xs)
+function [avpow,Up,I] = I2pow(Esq,nr,A,frep,dt,np,x,xs)
 arguments
 	Esq
 	nr
@@ -16,8 +16,8 @@ end
 
 	Esq = splitspec(Esq,x,xs);
 	I = Esq .* Esq2I .* A .* dt ./ np;
-	pulseQe	=	sum(I,2);
-	avpow	=	permute(pulseQe .* frep,[1 3 2]);
+	Up	=	sum(I,2);
+	avpow	=	permute(Up .* frep,[1 3 2]);
 	% I = I * frep; % This would be for power spectral density
 
 end

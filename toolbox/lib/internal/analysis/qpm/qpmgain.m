@@ -88,7 +88,14 @@ function [gain,pump,signal,idler,weights,p_mask,i_mask] = qpmgain(crystal,ppulse
 		i_mask = gather(abs(ipulse.SpectralField));
 		i_mask = i_mask(iid);
 		nI = crystal.Bulk.RefractiveIndex(iid);
-		
+
+		if length(idler) > pres
+			sample_factor = round(length(idler)/pres);
+			idler = idler(1:sample_factor:end);
+			i_mask = i_mask(1:sample_factor:end);
+			nI = nI(1:sample_factor:end);
+		end
+
 		if sigrange(2) < pumprange(1)	% SFG regime
 			signal = dfg_lambda(pump,-idler.');	% for SFG
 		elseif sigrange(1) > pumprange(2)	% DFG regime
@@ -98,7 +105,8 @@ function [gain,pump,signal,idler,weights,p_mask,i_mask] = qpmgain(crystal,ppulse
 		kS = 2 * pi * nS ./ signal;
 
 		idler = repmat(idler',1,size(signal,2));
-		kI = 2 * pi * nI.' ./ idler;
+		nI = repmat(nI',1,size(signal,2));
+		kI = 2 * pi * nI ./ idler;
 	else
 	%% Rectangular Low Intensity Idler
 		sid = and(simWin.Wavelengths > sigrange(1), simWin.Wavelengths < sigrange(2));
@@ -121,9 +129,13 @@ function [gain,pump,signal,idler,weights,p_mask,i_mask] = qpmgain(crystal,ppulse
 
 	I2A = sqrt(1./(2.*eps0.*c));
 	Ip = ppulse.AverageIntensity;
-	% Ip = 1e12;
-	Ii = Ip/100;
 	Ap = sqrt(Ip./nP) .* I2A;
+	% Ip = 1e12;
+	if isempty(ipulse)
+		Ii = Ip/100;
+	else
+		Ii = ipulse.AverageIntensity;
+	end
 	Ai = sqrt(Ii./nI) .* I2A;
 
 	weights = i_mask.' * p_mask;

@@ -47,12 +47,14 @@ if ~isempty(Z)
 		yl = [min(Z),max(Z)];
 	end
 	if ~isempty(xl)
-		xlim(xl);
+		xlim(ax,xl);
 	end
 	if ~isempty(yl)
-		ylim(yl);
+		ylim(ax,yl);
 	end
 	% colorbar
+	grid(ax,"on");
+	set(ax,'Layer','top','GridColor','w');
 end
 
 end

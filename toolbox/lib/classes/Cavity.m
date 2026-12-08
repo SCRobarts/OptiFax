@@ -176,13 +176,15 @@ classdef Cavity < handle
 			stab = [trace(Mx)./2 , trace(My)./2];
 		end
 
-		function createBeam(obj,lam)
+		function createBeam(obj,lam,quality)
 			arguments
 				obj
 				lam = 1.5e-6;
+				quality = 1.1;
 			end
 			obj.EigenBeam = GaussianBeam(lam);
 			obj.EigenBeam.Name = obj.Name + " Beam";
+			obj.EigenBeam.Quality = quality;
 			obj.EigenBeam.ComplexParameter = obj.eigencalc(lam);
 		end
 

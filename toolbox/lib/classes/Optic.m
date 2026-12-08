@@ -136,9 +136,9 @@ classdef Optic < matlab.mixin.Copyable
 			obj.S2 = s1;
 
 			obj.Regime = new_regime;
+
+			obj.IncidentAngle = obj.S2.IncidentAngle;
 		end
-
-
 
 		function scaleT(obj,lamOCnm,target,lamLimsnm)
 			arguments
@@ -247,6 +247,9 @@ classdef Optic < matlab.mixin.Copyable
 		function opl = get.OpticalPath(obj)
 			if strcmp(obj.Regime,"T")
 				nr = obj.Bulk.RefractiveIndex;
+				theta_in = obj.IncidentAngle;
+				theta_prop = snell_theta(theta_in,nr);
+				nr = nr./cosd(theta_prop);
 			else
 				nr = 0;
 			end
